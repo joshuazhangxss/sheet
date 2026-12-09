@@ -30,39 +30,42 @@ test('mixed intake, duplicate detection, release, ordered printing, refresh, and
   await page.getByRole('button', { name: '2 打印' }).click();
 
   await expect(page.getByRole('heading', { name: '打印中心' })).toBeVisible();
+  for (const name of ['打印全部标签 PDF', '2. 打印顺序对照单', '预览生产工作单']) {
+    await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
+  }
   const rows = page.locator('.bw table tbody tr');
   await expect(rows.nth(0)).toContainText('001');
   await expect(rows.nth(0)).toContainText('Black');
   await expect(rows.nth(1)).toContainText('Green');
-  for (const name of ['打印全部标签 PDF', '2. 打印顺序对照单', '3. 打印生产工作单']) {
+  for (const [name, pages, screenshot] of [
+    ['打印标签＋裁剪信息条', 2, 'labels-with-strips.png'],
+    ['打印生产工作单', 1, 'worksheet.png'],
+  ] as const) {
     const downloadPromise = page.waitForEvent('download');
     await page.getByRole('button', { name, exact: true }).click();
     const download = await downloadPromise;
     await download.saveAs(testInfo.outputPath(download.suggestedFilename()));
     const path = await download.path();
     const doc = await PDFDocument.load(await readFile(path!));
-    expect(doc.getPageCount()).toBeGreaterThan(0);
-    if (name === '打印全部标签 PDF') expect(doc.getPageCount()).toBe(2);
+    expect(doc.getPageCount()).toBe(pages);
     await expect(page.getByRole('status')).toContainText('PDF 已生成');
-    if (name !== '打印全部标签 PDF') {
-      const preview = await page.context().newPage();
-      await preview.goto('/');
-      const bytes = (await readFile(path!)).toString('base64');
-      await preview.evaluate(async data => {
-        const modulePath = '/node_modules/pdfjs-dist/legacy/build/pdf.mjs';
-        const pdfjs = await import(/* @vite-ignore */ modulePath);
-        pdfjs.GlobalWorkerOptions.workerSrc = `/pdfjs/worker-${pdfjs.version}.mjs`;
-        const pdf = await pdfjs.getDocument({ data: Uint8Array.fromBase64(data) }).promise;
-        const page = await pdf.getPage(1);
-        const viewport = page.getViewport({ scale: 1.5 });
-        const canvas = document.createElement('canvas');
-        canvas.width = viewport.width; canvas.height = viewport.height;
-        await page.render({ canvas, viewport }).promise;
-        canvas.id = 'pdf-check'; document.body.replaceChildren(canvas);
-      }, bytes);
-      await preview.locator('#pdf-check').screenshot({ path: testInfo.outputPath(`${name.startsWith('2.') ? 'order-list' : 'worksheet'}.png`) });
-      await preview.close();
-    }
+    const preview = await page.context().newPage();
+    await preview.goto('/');
+    const bytes = (await readFile(path!)).toString('base64');
+    await preview.evaluate(async data => {
+      const modulePath = '/node_modules/pdfjs-dist/legacy/build/pdf.mjs';
+      const pdfjs = await import(/* @vite-ignore */ modulePath);
+      pdfjs.GlobalWorkerOptions.workerSrc = `/pdfjs/worker-${pdfjs.version}.mjs`;
+      const pdf = await pdfjs.getDocument({ data: Uint8Array.fromBase64(data) }).promise;
+      const page = await pdf.getPage(1);
+      const viewport = page.getViewport({ scale: 1.5 });
+      const canvas = document.createElement('canvas');
+      canvas.width = viewport.width; canvas.height = viewport.height;
+      await page.render({ canvas, viewport }).promise;
+      canvas.id = 'pdf-check'; document.body.replaceChildren(canvas);
+    }, bytes);
+    await preview.locator('#pdf-check').screenshot({ path: testInfo.outputPath(screenshot) });
+    await preview.close();
   }
   await page.getByLabel('选择补打 2', { exact: true }).check();
   const reprintPromise = page.waitForEvent('download');
@@ -172,7 +175,7 @@ test('real screenshot OCR prefills an order and scanned PDF labels require revie
   await page.getByRole('button', { name: '确认并保存商品' }).click();
   await page.getByRole('button', { name: '完成截图录入' }).click();
   await page.getByRole('button', { name: '2 打印' }).click();
-  await expect(page.getByRole('button', { name: '打印全部标签 PDF' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '打印标签＋裁剪信息条', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '继续打印' })).toHaveCount(0);
 });
 

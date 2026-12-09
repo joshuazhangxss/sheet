@@ -115,7 +115,6 @@ export function BatchWorkspace({ onAdvanced }: { onAdvanced: () => void }) {
   const [selectedScreenshot, setSelectedScreenshot] = useState<string | null>(null);
   const [selectedLabel, setSelectedLabel] = useState<string | null>(null);
   const [historyId, setHistoryId] = useState<string | null>(null);
-  const [worksheetPreview, setWorksheetPreview] = useState<{ batchId: string; asset: Asset } | null>(null);
   const [selectedPrint, setSelectedPrint] = useState<number[]>([]);
   const [errorSearch, setErrorSearch] = useState('');
   const errorEditorRef = useRef<HTMLDivElement>(null);
@@ -200,11 +199,11 @@ export function BatchWorkspace({ onAdvanced }: { onAdvanced: () => void }) {
   const screenshot = draft.screenshots.find(s => s.id === selectedScreenshot);
   function change(next: BatchDraft) {
     setDraft(draft.releasedId ? { ...next, id: emptyBatch().id, revises: draft.releasedId, releasedId: null } : next);
-    setHistoryId(null); setSelectedPrint([]); setWorksheetPreview(null);
+    setHistoryId(null); setSelectedPrint([]);
   }
   function clearBatch() {
     setDraft(emptyBatch()); setEditor(null); setSelectedScreenshot(null); setSelectedLabel(null);
-    setHistoryId(null); setSelectedPrint([]); setWorksheetPreview(null); setShowAllOrders(false); setOnlyIssues(false);
+    setHistoryId(null); setSelectedPrint([]); setShowAllOrders(false); setOnlyIssues(false);
     setErrorSearch(''); setStep(0); setMessage('已清空，可以重新上传。');
   }
   function saveMany(lines: OrderLine[]) {
@@ -316,7 +315,7 @@ export function BatchWorkspace({ onAdvanced }: { onAdvanced: () => void }) {
     } catch (error) { setMessage(error instanceof Error ? error.message : String(error)); }
     finally { setBusy(''); }
   }
-  async function exportPdf(kind: 'labels' | 'labels-strip' | 'list' | 'worksheet' | 'selected', preview = false, decision?: 'save' | 'skip') {
+  async function exportPdf(kind: 'labels-strip' | 'worksheet' | 'selected', decision?: 'save' | 'skip') {
     if (!released || printLock.current) return;
     printLock.current = true;
     setBusy('正在生成打印 PDF…');
@@ -324,8 +323,8 @@ export function BatchWorkspace({ onAdvanced }: { onAdvanced: () => void }) {
       const now = new Date();
       const date = localDate(now);
       let latest: DailyRecord | undefined;
-      const existing = !preview && (kind === 'worksheet' || !sharedWarehouse) ? await dailyRecords() : [];
-      if (kind === 'worksheet' && !preview) {
+      const existing = kind === 'worksheet' || !sharedWarehouse ? await dailyRecords() : [];
+      if (kind === 'worksheet') {
         setRecords(existing);
         latest = existing.find(r => r.date === date);
         if (decision && repeatPrint?.date !== date) {
@@ -335,41 +334,34 @@ export function BatchWorkspace({ onAdvanced }: { onAdvanced: () => void }) {
         }
         if (latest && (!decision || latest.id !== repeatPrint?.id)) { setRepeatPrint(latest); return; }
       }
-      if (!preview) {
-        const printing = kind === 'selected' ? { ...released, shipments: released.shipments.filter((_, index) => selectedPrint.includes(index)) } : released;
-        let warning = '';
-        if (sharedWarehouse) {
-          try {
-            const worksheet = await readLastWorksheet();
-            if (worksheet) {
-              const duplicates = duplicatePrintOrders(printing, worksheet.orderIds);
-              if (duplicates.length) warning = `发现 ${duplicates.length} 个订单与上次云端工作单（${worksheet.date}）重复：\n\n${duplicates.join('\n')}\n\n点“取消”返回检查，确认要补打时点“确定”。`;
-            }
-          } catch {
-            warning = '暂时无法核对上次云端工作单。请检查本批文件，确认后点“确定”继续打印。';
+      const printing = kind === 'selected' ? { ...released, shipments: released.shipments.filter((_, index) => selectedPrint.includes(index)) } : released;
+      let warning = '';
+      if (sharedWarehouse) {
+        try {
+          const worksheet = await readLastWorksheet();
+          if (worksheet) {
+            const duplicates = duplicatePrintOrders(printing, worksheet.orderIds);
+            if (duplicates.length) warning = `发现 ${duplicates.length} 个订单与上次云端工作单（${worksheet.date}）重复：\n\n${duplicates.join('\n')}\n\n点“取消”返回检查，确认要补打时点“确定”。`;
           }
-        } else {
-          const duplicates = yesterdayDuplicates(printing, existing, now, draft.history);
-          if (duplicates.length) warning = `发现 ${duplicates.length} 个订单昨天已打印或保存：\n\n${duplicates.join('\n')}\n\n请检查是否误上传了昨天的文件。\n点“取消”返回检查，确认要补打时点“确定”。`;
+        } catch {
+          warning = '暂时无法核对上次云端工作单。请检查本批文件，确认后点“确定”继续打印。';
         }
-        if (warning && !window.confirm(warning)) {
-          setMessage('已取消打印，请检查本批上传文件。');
-          setRepeatPrint(null);
-          return;
-        }
+      } else {
+        const duplicates = yesterdayDuplicates(printing, existing, now, draft.history);
+        if (duplicates.length) warning = `发现 ${duplicates.length} 个订单昨天已打印或保存：\n\n${duplicates.join('\n')}\n\n请检查是否误上传了昨天的文件。\n点“取消”返回检查，确认要补打时点“确定”。`;
+      }
+      if (warning && !window.confirm(warning)) {
+        setMessage('已取消打印，请检查本批上传文件。');
+        setRepeatPrint(null);
+        return;
       }
       if (kind === 'worksheet' && draft.history.some(version => version.revises === released.id)) {
         throw new Error('工作单已有更新版本，请选择最新批次打印。');
       }
-      const { batchDocumentPdf, orderedLabelsPdf } = await import('../lib/batchPdf');
-      const bytes = kind === 'labels' || kind === 'labels-strip' || kind === 'selected'
-        ? await orderedLabelsPdf(released, draft.assets, kind === 'selected' ? selectedPrint : undefined, kind === 'labels-strip', stripPaper)
-        : await batchDocumentPdf(released, kind, date);
-      if (preview) {
-        setWorksheetPreview({ batchId: released.id, asset: { id: released.id, name: '生产工作单', file: new Blob([new Uint8Array(bytes)], { type: 'application/pdf' }) } });
-        setMessage('预览已生成。下载工作单时会保存每日订单记录。');
-        return;
-      }
+      const { orderedLabelsPdf, worksheetPdf } = await import('../lib/batchPdf');
+      const bytes = kind === 'worksheet'
+        ? await worksheetPdf(released, date)
+        : await orderedLabelsPdf(released, draft.assets, kind === 'selected' ? selectedPrint : undefined, kind === 'labels-strip', stripPaper);
       let saved: DailyRecord | undefined;
       if (kind === 'worksheet' && decision !== 'skip') {
         saved = await saveDailyRecord(released, date, latest?.id ?? null, {
@@ -473,7 +465,7 @@ export function BatchWorkspace({ onAdvanced }: { onAdvanced: () => void }) {
       {recordChanges(repeatPrint.batch, released).length ? <div className="bw-table-wrap"><table><thead><tr><th>变化</th><th>订单号</th><th>原记录</th><th>当前</th></tr></thead><tbody>{recordChanges(repeatPrint.batch, released).map(c => <tr key={c.key}><td>{c.kind}</td><td>{c.orderId}</td><td>{c.before}</td><td>{c.after}</td></tr>)}</tbody></table></div> : <p>订单内容没有变化。</p>}
       <p>标签数量：{repeatPrint.batch.shipments.length} → {released.shipments.length}</p>
       {message.startsWith('生成失败') && <p role="alert">{message}</p>}
-      <div className="bw-actions"><button disabled={Boolean(busy)} onClick={() => void exportPdf('worksheet', false, 'save')}>保存新版本并打印</button><button disabled={Boolean(busy)} onClick={() => void exportPdf('worksheet', false, 'skip')}>只补打，不保存</button><button disabled={Boolean(busy)} onClick={() => setRepeatPrint(null)}>取消</button></div>
+      <div className="bw-actions"><button disabled={Boolean(busy)} onClick={() => void exportPdf('worksheet', 'save')}>保存新版本并打印</button><button disabled={Boolean(busy)} onClick={() => void exportPdf('worksheet', 'skip')}>只补打，不保存</button><button disabled={Boolean(busy)} onClick={() => setRepeatPrint(null)}>取消</button></div>
     </section></dialog>}
     {showRecords && <section className="bw-card" aria-label="每日订单记录">
       <div className="bw-actions">
@@ -543,7 +535,11 @@ export function BatchWorkspace({ onAdvanced }: { onAdvanced: () => void }) {
       {chosenShipment && !frozen && <section ref={allocationRef} className="bw-card bw-preview-grid"><AssetPreview asset={draft.assets.find(a => a.id === chosenShipment.label.assetId)} page={chosenShipment.label.pageNumber} /><div><h3>核对标签原件</h3><p>{chosenShipment.reason}</p><ShipmentEditor key={`${chosenShipment.label.id}:${JSON.stringify(chosenShipment.allocations)}`} shipment={chosenShipment} lines={draft.lines} onSave={allocations => { change({ ...draft, assignments: { ...draft.assignments, [chosenShipment.label.id]: { allocations, confirmed: true } } }); setSelectedLabel(null); }} /></div></section>}
     </>}
     {step === 3 && <section className="bw-card bw-print-center"><div className="bw-section-head"><div><h2>打印中心</h2><p className="bw-muted">{released?.labelOrder === 'upload' ? '按标签上传顺序排列，同一文件按原页码；序号对应打印页码。' : '历史批次保留原顺序；新增文件后会重新生成打印结果。'}</p></div><select aria-label="选择历史批次" value={historyId ?? draft.releasedId ?? ''} onChange={e => { setHistoryId(e.target.value); setSelectedPrint([]); }}><option value="">选择已发布批次</option>{draft.history.map(b => <option key={b.id} value={b.id}>{b.id.slice(0, 8)} · {new Date(b.createdAt).toLocaleString()}</option>)}</select></div>
-      {released ? <><p>批次 {released.id.slice(0, 8)} · {released.shipments.length} 个包裹</p>{draft.history.some(b => b.revises === released.id) && <p className="bw-error">此批次已有更新版本，请选择最新批次打印。</p>}<div className="bw-actions"><button className="bw-primary" onClick={() => void exportPdf('labels')}>打印全部标签 PDF</button><button className="bw-primary" onClick={() => void exportPdf('labels-strip')}>打印标签＋裁剪信息条</button><button onClick={() => void exportPdf('list')}>2. 打印顺序对照单</button><button onClick={() => void exportPdf('worksheet')}>3. 打印生产工作单</button><button disabled={Boolean(busy)} onClick={() => void exportPdf('worksheet', true)}>预览生产工作单</button></div>
+      {released ? <><p>批次 {released.id.slice(0, 8)} · {released.shipments.length} 个包裹</p>{draft.history.some(b => b.revises === released.id) && <p className="bw-error">此批次已有更新版本，请选择最新批次打印。</p>}
+        <div className="bw-actions">
+          <button className="bw-primary" onClick={() => void exportPdf('labels-strip')}>打印标签＋裁剪信息条</button>
+          <button onClick={() => void exportPdf('worksheet')}>打印生产工作单</button>
+        </div>
         {worksheetStock && <section className="bw-card" aria-label="库存处理结果">
           {worksheetStock.state === 'pending'
             ? <p>订单和库存待同步确认。联网后会重试，也可打开「每日记录 → 同步本机记录」。</p>
@@ -558,7 +554,6 @@ export function BatchWorkspace({ onAdvanced }: { onAdvanced: () => void }) {
             </>}
         </section>}
         <label>信息条标签纸尺寸<select aria-label="信息条标签纸尺寸" value={stripPaper} onChange={e => setStripPaper(e.target.value as '4x6' | '100x150')}><option value="4x6">4×6 英寸（101.6×152.4 mm）</option><option value="100x150">100×150 mm</option></select></label><p className="bw-muted">信息条格式：Yellow 7x7 z+k ★；z=直边，k=加环，bal=阳台，★=加急。运输标签在页内等比例缩小，保留完整内容。打印时选择相同纸张、100% 实际尺寸，关闭自动裁切；首次请试打检查条码。</p>
-        {worksheetPreview?.batchId === released.id && <section className="bw-card" aria-label="生产工作单预览"><div className="bw-actions"><h3>生产工作单预览</h3><button onClick={() => setWorksheetPreview(null)}>关闭预览</button><button onClick={() => void exportPdf('worksheet')}>下载打印 PDF</button></div><AssetPreview asset={worksheetPreview.asset} /></section>}
         <div className="bw-table-wrap"><table><thead><tr><th>补打</th><th>序号</th><th>商家 / 品牌</th><th>标签背面：类型 · 颜色 · 尺寸 · 数量</th><th>订单号</th></tr></thead><tbody>{released.shipments.map((s, index) => <tr key={s.label.id}><td><input aria-label={`选择补打 ${index + 1}`} type="checkbox" checked={selectedPrint.includes(index)} onChange={e => setSelectedPrint(e.target.checked ? [...selectedPrint, index].sort((a, b) => a - b) : selectedPrint.filter(i => i !== index))} /></td><td>{String(index + 1).padStart(3, '0')}</td><td>{displayMerchant(released.lines.find(l => l.id === s.allocations[0].lineId)!)}</td><td>{s.allocations.map(a => { const l = released.lines.find(line => line.id === a.lineId)!; return <div key={a.lineId}>{batchProductType(l)} · {l.color} · {l.size} · ×{a.qty}{isBatchRush(l) && <strong className="bw-rush"> · 加急</strong>}</div>; })}</td><td>{released.lines.find(l => l.id === s.allocations[0].lineId)?.orderId}</td></tr>)}</tbody></table></div>
         <button disabled={!selectedPrint.length} onClick={() => void exportPdf('selected')}>只补打选中的标签（{selectedPrint.length}）</button><details><summary>文件生成记录（不代表实体打印完成）</summary><ul>{released.downloads.map((d, i) => <li key={i}>{new Date(d.at).toLocaleString()} · {d.kind}</li>)}</ul></details>
       </> : <p>上传订单和标签后，点击“打印”即可。</p>}

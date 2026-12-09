@@ -49,10 +49,8 @@ test('a downloaded worksheet syncs once and survives an interrupted sync', async
   ]);
   await expect(page.locator('.bw-message')).toContainText('已处理 2 个文件');
   await page.getByRole('button', { name: '2 打印', exact: true }).click();
-  await page.getByRole('button', { name: '预览生产工作单', exact: true }).click();
-  await expect(page.getByRole('heading', { name: '生产工作单预览', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '打印中心', exact: true })).toBeVisible();
   expect(await orderAt()).toBeUndefined();
-  await page.getByRole('button', { name: '关闭预览', exact: true }).click();
 
   const stockRequests: string[] = [];
   let worksheetSaves = 0;
@@ -65,7 +63,7 @@ test('a downloaded worksheet syncs once and survives an interrupted sync', async
   });
   await page.route('**' + historyEndpoint, route => route.request().method() === 'POST' ? route.abort() : route.continue());
   const document = page.waitForEvent('download');
-  const print = page.getByRole('button', { name: '3. 打印生产工作单', exact: true });
+  const print = page.getByRole('button', { name: '打印生产工作单', exact: true });
   await print.click();
   const file = await document;
   expect(file.suggestedFilename()).toMatch(/-worksheet\.pdf$/);
@@ -144,6 +142,9 @@ test('all print options check the latest cloud worksheet from another workstatio
   await expect(page.locator('.bw-message')).toContainText('已处理 2 个文件');
   await page.getByRole('button', { name: '2 打印', exact: true }).click();
   await expect(page.getByRole('heading', { name: '打印中心', exact: true })).toBeVisible();
+  for (const name of ['打印全部标签 PDF', '2. 打印顺序对照单', '预览生产工作单']) {
+    await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
+  }
 
   // The shared save happens while this browser is already open. A delayed older save must not replace it.
   const oldSave = new Date();
@@ -162,7 +163,7 @@ test('all print options check the latest cloud worksheet from another workstatio
     if (request.method() === 'POST' && [historyEndpoint, lastWorksheetEndpoint].includes(new URL(request.url()).pathname)) writes++;
   });
   await page.getByLabel('选择补打 1', { exact: true }).check();
-  for (const name of ['打印全部标签 PDF', '打印标签＋裁剪信息条', '2. 打印顺序对照单', '只补打选中的标签（1）', '3. 打印生产工作单']) {
+  for (const name of ['打印标签＋裁剪信息条', '打印生产工作单', '只补打选中的标签（1）']) {
     const warning = page.waitForEvent('dialog');
     const click = page.getByRole('button', { name, exact: true }).click();
     const dialog = await warning;
@@ -181,7 +182,7 @@ test('all print options check the latest cloud worksheet from another workstatio
   expect(await readLastWorksheet(page.request)).toEqual(latest);
 
   await page.route('**' + lastWorksheetEndpoint, route => route.abort());
-  const labels = page.getByRole('button', { name: '打印全部标签 PDF', exact: true });
+  const labels = page.getByRole('button', { name: '打印标签＋裁剪信息条', exact: true });
   const warning = page.waitForEvent('dialog');
   const click = labels.click();
   const dialog = await warning;
@@ -195,6 +196,6 @@ test('all print options check the latest cloud worksheet from another workstatio
   const continueClick = labels.click();
   await (await offlineWarning).accept();
   await continueClick;
-  expect((await offlineDownload).suggestedFilename()).toMatch(/-labels\.pdf$/);
+  expect((await offlineDownload).suggestedFilename()).toMatch(/-labels-strip\.pdf$/);
   expect(writes).toBe(0);
 });

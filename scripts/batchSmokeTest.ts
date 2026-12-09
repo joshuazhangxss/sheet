@@ -5,7 +5,7 @@ import * as XLSX from 'xlsx';
 import { batchProblems, canConfirmSequence, confirmSequenceFile, scopeToLabelOrders, containsIdentifier, emptyBatch, emptyLine, fingerprint, releaseBatch, reviseBatch, suggestShipments } from '../src/lib/batchWorkflow';
 import type { BatchLabel, OrderLine } from '../src/lib/batchWorkflow';
 import { detectMapping, readTables, screenshotPrefill, tableToLines } from '../src/lib/batchImport';
-import { batchDocumentPdf, orderedLabelsPdf } from '../src/lib/batchPdf';
+import { orderedLabelsPdf, worksheetPdf } from '../src/lib/batchPdf';
 import { getLabelImportSequence } from '../src/lib/labelMatching';
 import { archiveDailyRecords, archiveWorksheetForSync, mergeHistoricalOrder } from '../src/lib/historyArchive';
 import { projectPrintedOrders } from '../src/lib/printedOrders';
@@ -162,12 +162,10 @@ assert.equal(selected.getPage(0).getWidth(), 400);
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async input => new Response(await readFile(`public${String(input)}`));
 try {
-  for (const kind of ['list', 'worksheet'] as const) {
-    const pdf = await PDFDocument.load(await batchDocumentPdf(sorted, kind));
-    assert(pdf.getPageCount() > 0);
-  }
+  const pdf = await PDFDocument.load(await worksheetPdf(sorted));
+  assert(pdf.getPageCount() > 0);
 } finally { globalThis.fetch = originalFetch; }
-console.log('Batch tests passed: identifiers, ambiguity, OCR review, package allocations, quantities, revisions, duplicate release, import formats, file fingerprints, original PDF order and size, and both print documents.');
+console.log('Batch tests passed: identifiers, ambiguity, OCR review, package allocations, quantities, revisions, duplicate release, import formats, file fingerprints, original PDF order and size, and the production worksheet.');
 
 const sequenceDraft = { ...emptyBatch(), lines: [line('SUMMARY-A'), line('OUTSIDE')], labels: [{ ...label('seq', ''), sequenceOrderId: 'SUMMARY-A' }] };
 const scoped = scopeToLabelOrders(sequenceDraft);

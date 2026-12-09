@@ -152,12 +152,12 @@ test('printing a saved worksheet consumes A before C once and leaves roll counts
   ]);
   await expect(page.locator('.bw-message')).toContainText('本批已匹配 2 张');
   await page.getByRole('button', { name: '2 打印', exact: true }).click();
-  await page.getByRole('button', { name: '预览生产工作单', exact: true }).click();
-  await expect(page.getByRole('heading', { name: '生产工作单预览', exact: true })).toBeVisible();
+  const labels = page.waitForEvent('download');
+  await page.getByRole('button', { name: '打印标签＋裁剪信息条', exact: true }).click();
+  expect((await labels).suggestedFilename()).toMatch(/-labels-strip\.pdf$/);
   expect(balances(await stock(page.request))).toEqual(pieces.map(([, qty]) => qty));
-  await page.getByRole('button', { name: '关闭预览', exact: true }).click();
 
-  const print = page.getByRole('button', { name: '3. 打印生产工作单', exact: true });
+  const print = page.getByRole('button', { name: '打印生产工作单', exact: true });
   const file = page.waitForEvent('download');
   await print.click();
   await file;

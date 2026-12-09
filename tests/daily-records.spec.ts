@@ -22,23 +22,22 @@ test('daily worksheet history, repeat choices, differences and clear persistence
     await expect(page.locator('.bw-message')).toContainText('PDF 已生成');
   }
   await upload(1);
-  await page.getByRole('button', { name: '预览生产工作单', exact: true }).click();
-  await expect(page.locator('.bw-message')).toContainText('预览已生成');
+  await download('打印标签＋裁剪信息条');
   await page.getByRole('button', { name: '每日记录', exact: true }).click();
   await expect(page.getByText('当前浏览器和网址没有每日记录。生成生产工作单后会自动保存。')).toBeVisible();
-  await download('3. 打印生产工作单');
+  await download('打印生产工作单');
   const history = page.getByRole('region', { name: '每日订单记录' });
   await expect(history.locator('details')).toHaveCount(1);
-  await page.getByRole('button', { name: '3. 打印生产工作单', exact: true }).click();
+  await page.getByRole('button', { name: '打印生产工作单', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('订单内容没有变化');
   await page.getByRole('button', { name: '取消', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await page.getByRole('button', { name: '3. 打印生产工作单', exact: true }).click();
+  await page.getByRole('button', { name: '打印生产工作单', exact: true }).click();
   await download('只补打，不保存');
   await expect(history.locator('details')).toHaveCount(1);
   await page.getByRole('button', { name: '清空并重新上传', exact: true }).click();
   await upload(2);
-  await page.getByRole('button', { name: '3. 打印生产工作单', exact: true }).click();
+  await page.getByRole('button', { name: '打印生产工作单', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('修改');
   await expect(dialog).toContainText('×1');
@@ -122,7 +121,7 @@ test('yesterday duplicate warning cancels printing without saving today', async 
   let downloads = 0;
   page.on('download', () => downloads++);
   const warning = page.waitForEvent('dialog');
-  const click = page.getByRole('button', { name: '3. 打印生产工作单', exact: true }).click();
+  const click = page.getByRole('button', { name: '打印生产工作单', exact: true }).click();
   const dialog = await warning;
   expect(dialog.message()).toContain('ORDER-YESTERDAY');
   expect(dialog.message()).toContain('昨天');
@@ -134,7 +133,7 @@ test('yesterday duplicate warning cancels printing without saving today', async 
   expect(downloads).toBe(0);
   page.once('dialog', dialog => dialog.accept());
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: '3. 打印生产工作单', exact: true }).click();
+  await page.getByRole('button', { name: '打印生产工作单', exact: true }).click();
   await download;
   await expect(page.getByRole('region', { name: '每日订单记录' }).locator('details')).toHaveCount(2);
 });

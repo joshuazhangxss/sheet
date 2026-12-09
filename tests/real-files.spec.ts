@@ -66,38 +66,34 @@ test('real seller files import together without filename or upload-order pairing
   }
   await page.getByRole('button', { name: '2 打印', exact: true }).click();
   await expect(page.locator('.bw table tbody tr')).toHaveCount(68);
-  await page.getByRole('button', { name: '预览生产工作单', exact: true }).click();
-  const preview = page.getByRole('region', { name: '生产工作单预览', exact: true });
-  await expect(preview.locator('iframe')).toHaveAttribute('src', /^blob:/, { timeout: 30_000 });
-  await preview.getByRole('button', { name: '关闭预览' }).click();
-  await expect(preview).toHaveCount(0);
-  let labelBytes: Buffer | undefined;
-  for (const name of ['打印全部标签 PDF', '2. 打印顺序对照单', '3. 打印生产工作单']) {
+  async function downloadPdf(name: string) {
     const downloadPromise = page.waitForEvent('download');
     await page.getByRole('button', { name, exact: true }).click();
     const download = await downloadPromise;
-    const bytes = await readFile((await download.path())!);
     await download.saveAs(testInfo.outputPath(download.suggestedFilename()));
-    const document = await PDFDocument.load(bytes);
-    if (name === '打印全部标签 PDF') { expect(document.getPageCount()).toBe(68); labelBytes = bytes; }
-    else expect(document.getPageCount()).toBeGreaterThan(0);
-    if (name === '3. 打印生产工作单') {
-      expect(document.getPageCount()).toBe(1);
-      expect(document.getPages().every(p => p.getWidth() > p.getHeight())).toBe(true);
-      const parsed = await getDocument({ data: new Uint8Array(bytes), useSystemFonts: true }).promise;
-      let text = '';
-      for (let i = 1; i <= parsed.numPages; i++) text += (await (await parsed.getPage(i)).getTextContent()).items.map(item => 'str' in item ? item.str : '').join(' ');
-      expect(text).not.toContain('生产工作单');
-      expect(text).not.toContain('共 82 件');
-      expect(text).toContain('ⓐ');
-      expect(text).not.toContain('同');
-      for (const column of workerColumns) expect(text).toContain(column.title);
-      expect(text).not.toContain('标签序号:');
-      expect(text).not.toContain('未标数量');
-      await parsed.destroy();
-    }
+    return readFile((await download.path())!);
   }
-  const verified = await page.evaluate(async data => {
+  const labels = await PDFDocument.load(await downloadPdf('打印标签＋裁剪信息条'));
+  expect(labels.getPageCount()).toBe(68);
+  const worksheetBytes = await downloadPdf('打印生产工作单');
+  const worksheet = await PDFDocument.load(worksheetBytes);
+  expect(worksheet.getPageCount()).toBe(1);
+  expect(worksheet.getPages().every(p => p.getWidth() > p.getHeight())).toBe(true);
+  const parsed = await getDocument({ data: new Uint8Array(worksheetBytes), useSystemFonts: true }).promise;
+  const text = (await (await parsed.getPage(1)).getTextContent()).items.map(item => 'str' in item ? item.str : '').join(' ');
+  expect(text).not.toContain('生产工作单');
+  expect(text).not.toContain('共 82 件');
+  expect(text).toContain('ⓐ');
+  expect(text).not.toContain('同');
+  for (const column of workerColumns) expect(text).toContain(column.title);
+  expect(text).not.toContain('标签序号:');
+  expect(text).not.toContain('未标数量');
+  await parsed.destroy();
+
+  const samples = [0, 33, 67];
+  for (const index of samples) await page.getByLabel(`选择补打 ${index + 1}`, { exact: true }).check();
+  const labelBytes = await downloadPdf('只补打选中的标签（3）');
+  const verified = await page.evaluate(async ({ data, samples }) => {
     const modulePath = '/src/lib/batchWorkflow.ts';
     const { loadDraft } = await import(/* @vite-ignore */ modulePath);
     const draft = await loadDraft();
@@ -114,8 +110,8 @@ test('real seller files import together without filename or upload-order pairing
       return canvas.toDataURL();
     }
     const identical = [];
-    for (const index of [0, 33, 67]) {
-      const label = batch.shipments[index].label;
+    for (const [index, shipmentIndex] of samples.entries()) {
+      const label = batch.shipments[shipmentIndex].label;
       const asset = draft.assets.find((a: { id: string }) => a.id === label.assetId);
       const original = await pdfjs.getDocument({ data: new Uint8Array(await asset.file.arrayBuffer()) }).promise;
       identical.push(await pixels(original, label.pageNumber) === await pixels(output, index + 1));
@@ -125,7 +121,7 @@ test('real seller files import together without filename or upload-order pairing
     return { orders: new Set(batch.lines.map((l: { orderId: string }) => l.orderId)).size,
       lines: batch.lines.length, quantity: batch.lines.reduce((n: number, l: { qty: number }) => n + l.qty, 0),
       allocated: batch.shipments.reduce((n: number, s: { allocations: { qty: number }[] }) => n + s.allocations.reduce((sum, a) => sum + a.qty, 0), 0), identical };
-  }, labelBytes!.toString('base64'));
+  }, { data: labelBytes.toString('base64'), samples });
   expect(verified).toEqual({ orders: 68, lines: 71, quantity: 82, allocated: 82, identical: [true, true, true] });
   console.log('Real-file final verification: 8 mixed uploads, 68 orders/labels, 71 item rows, 82 units; 210 unrelated rows excluded; 3 sampled printed labels pixel-identical to originals.');
 });
