@@ -34,3 +34,9 @@ tmp/
 
 # Generated from the installed PDF.js version by Vite
 /public/pdfjs/
+.dev.vars*
+.wrangler/
+cloudflare-private/
+
+# Generated Cloudflare deployment configuration
+/wrangler.jsonc

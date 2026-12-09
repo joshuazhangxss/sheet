@@ -152,28 +152,86 @@ function openDatabase(): Promise<IDBDatabase> {
     const request = indexedDB.open('warehouse-batches', 1);
     request.onupgradeneeded = () => request.result.createObjectStore('workspace');
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    request.onerror = () => reject(request.error ?? new Error('无法打开草稿存储'));
   });
 }
+
+type StoredAsset = Asset | { id: string; name: string; bytes: ArrayBuffer; mimeType: string };
+type StoredDraft = Omit<BatchDraft, 'assets'> & { assets: StoredAsset[]; storageRevision?: string };
+const assetBytes = new WeakMap<Blob, Promise<ArrayBuffer>>();
+let draftWrites: Promise<void> = Promise.resolve();
+let storageRevision: string | null | undefined;
+
+function restoreAsset(asset: StoredAsset): Asset {
+  if ('file' in asset) return asset;
+  const file = new Blob([asset.bytes], { type: asset.mimeType });
+  assetBytes.set(file, Promise.resolve(asset.bytes));
+  return { id: asset.id, name: asset.name, file };
+}
+
+async function storeAsset(asset: Asset): Promise<StoredAsset> {
+  let bytes = assetBytes.get(asset.file);
+  if (!bytes) {
+    bytes = asset.file.arrayBuffer();
+    assetBytes.set(asset.file, bytes);
+  }
+  try {
+    return { id: asset.id, name: asset.name, mimeType: asset.file.type, bytes: await bytes };
+  } catch (error) {
+    assetBytes.delete(asset.file);
+    throw error;
+  }
+}
+
 export async function loadDraft(): Promise<BatchDraft | undefined> {
+  await draftWrites;
   const db = await openDatabase();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('workspace', 'readonly');
-    const request = tx.objectStore('workspace').get('current');
-    request.onsuccess = () => resolve(request.result);
-    tx.oncomplete = () => db.close();
-    tx.onerror = () => { db.close(); reject(tx.error); };
-  });
+  try {
+    const draft = await new Promise<StoredDraft | undefined>((resolve, reject) => {
+      const transaction = db.transaction('workspace', 'readonly');
+      const request = transaction.objectStore('workspace').get('current');
+      request.onsuccess = () => resolve(request.result);
+      transaction.onabort = () => reject(transaction.error ?? new Error('草稿读取失败'));
+    });
+    storageRevision = draft?.storageRevision ?? null;
+    if (!draft) return undefined;
+    delete draft.storageRevision;
+    return { ...draft, assets: draft.assets.map(restoreAsset) };
+  } finally { db.close(); }
 }
-export async function saveDraft(draft: BatchDraft): Promise<void> {
+
+async function writeDraft(draft: BatchDraft): Promise<void> {
+  // Binary buffers also work in browser contexts where IndexedDB rejects Blobs.
+  const revision = crypto.randomUUID();
+  const stored: StoredDraft = { ...draft, assets: await Promise.all(draft.assets.map(storeAsset)), storageRevision: revision };
   const db = await openDatabase();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('workspace', 'readwrite');
-    tx.objectStore('workspace').put(draft, 'current');
-    tx.oncomplete = () => { db.close(); resolve(); };
-    tx.onerror = () => { db.close(); reject(tx.error); };
-    tx.onabort = () => { db.close(); reject(tx.error ?? new Error('保存取消')); };
-  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction('workspace', 'readwrite');
+      const store = transaction.objectStore('workspace');
+      const current = store.get('current');
+      let changedInAnotherTab = false;
+      current.onsuccess = () => {
+        if (storageRevision !== undefined && storageRevision !== (current.result?.storageRevision ?? null)) {
+          changedInAnotherTab = true;
+          transaction.abort();
+          return;
+        }
+        store.put(stored, 'current');
+      };
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(changedInAnotherTab
+        ? new Error('另一个标签页已修改此批次，请刷新后重试。')
+        : transaction.error ?? new Error('草稿保存失败，请检查浏览器存储空间'));
+    });
+    storageRevision = revision;
+  } finally { db.close(); }
+}
+
+export function saveDraft(draft: BatchDraft): Promise<void> {
+  const write = draftWrites.then(() => writeDraft(draft));
+  draftWrites = write.catch(() => {});
+  return write;
 }
 
 export function reviseBatch(draft: BatchDraft, batch: ReleasedBatch): BatchDraft {

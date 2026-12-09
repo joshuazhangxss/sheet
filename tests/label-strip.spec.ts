@@ -22,7 +22,7 @@ for (const paper of ['4x6', '100x150', 'short'] as const) test(`detachable strip
     const pdf = await PDFDocument.load(bytes);
     const rendererPath='/node_modules/pdfjs-dist/legacy/build/pdf.mjs';
     const renderer=await import(/* @vite-ignore */ rendererPath);
-    renderer.GlobalWorkerOptions.workerSrc='/node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs';
+    renderer.GlobalWorkerOptions.workerSrc=`/pdfjs/worker-${renderer.version}.mjs`;
     const rendered=await renderer.getDocument({data:new Uint8Array(bytes)}).promise;
     const first=await rendered.getPage(1);const content=(await first.getTextContent()).items;const stripItems=content.filter((i:{str?:string;transform:number[]})=>i.str?.trim() && i.transform[5]>390);const baselines=[...new Set(stripItems.map((i:{transform:number[]})=>Math.round(i.transform[5]*100)/100))];const bounds=stripItems.map((i:{transform:number[];width:number})=>({left:i.transform[4],right:i.transform[4]+i.width}));const text=content.map((i:{str?:string})=>i.str||'').join(' ').replace(/\s+/g, ' ');
     const canvas=document.createElement('canvas');const viewport=first.getViewport({scale:2});canvas.width=viewport.width;canvas.height=viewport.height;

@@ -146,6 +146,7 @@ export type LabelPage = {
 
 export type LabelParseResult = {
   sourceName: string;
+  pageCount: number;
   pages: LabelPage[];
   warnings: string[];
 };

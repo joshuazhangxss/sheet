@@ -104,8 +104,8 @@ test('real seller files import together without filename or upload-order pairing
     const batch = draft.history.find((b: { id: string }) => b.id === draft.releasedId);
     const pdfPath = '/node_modules/pdfjs-dist/legacy/build/pdf.mjs';
     const pdfjs = await import(/* @vite-ignore */ pdfPath);
-    pdfjs.GlobalWorkerOptions.workerSrc = '/node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs';
-    const output = await pdfjs.getDocument({ data: new Uint8Array(data) }).promise;
+    pdfjs.GlobalWorkerOptions.workerSrc = `/pdfjs/worker-${pdfjs.version}.mjs`;
+    const output = await pdfjs.getDocument({ data: Uint8Array.fromBase64(data) }).promise;
     async function pixels(pdf: { getPage: (index: number) => Promise<{ getViewport: (options: { scale: number }) => { width: number; height: number }; render: (options: unknown) => { promise: Promise<void> } }> }, index: number) {
       const page = await pdf.getPage(index);
       const viewport = page.getViewport({ scale: 1 });
@@ -125,7 +125,7 @@ test('real seller files import together without filename or upload-order pairing
     return { orders: new Set(batch.lines.map((l: { orderId: string }) => l.orderId)).size,
       lines: batch.lines.length, quantity: batch.lines.reduce((n: number, l: { qty: number }) => n + l.qty, 0),
       allocated: batch.shipments.reduce((n: number, s: { allocations: { qty: number }[] }) => n + s.allocations.reduce((sum, a) => sum + a.qty, 0), 0), identical };
-  }, [...labelBytes!]);
+  }, labelBytes!.toString('base64'));
   expect(verified).toEqual({ orders: 68, lines: 71, quantity: 82, allocated: 82, identical: [true, true, true] });
   console.log('Real-file final verification: 8 mixed uploads, 68 orders/labels, 71 item rows, 82 units; 210 unrelated rows excluded; 3 sampled printed labels pixel-identical to originals.');
 });

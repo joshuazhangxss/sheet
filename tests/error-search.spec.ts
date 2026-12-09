@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 test('error page searches all orders and edits without leaving the page', async ({ page }) => {
   await page.goto('/');
+  await expect(page.locator('.bw-save')).toContainText('已保存到此浏览器');
   await page.evaluate(async () => {
     const path = '/src/lib/batchWorkflow.ts';
     const { emptyBatch, emptyLine, saveDraft } = await import(/* @vite-ignore */ path);

@@ -1,7 +1,9 @@
+import { batchOrderNote } from './batchRush';
 import { batchProductType } from './batchProductType';
-import { PDFDocument, rgb, type PDFFont } from 'pdf-lib';
+import { rgb, type PDFDocument, type PDFFont } from 'pdf-lib';
 import { isPrivacyFenceType } from './orderProcessing';
 import type { ReleasedBatch } from './batchWorkflow';
+import { localDate } from './dailyRecords';
 
 type Row = { size: string; note: string; qty: number; orderMarker: string; sectionTitle?: string };
 export function productionColumns(batch: ReleasedBatch) {
@@ -29,7 +31,8 @@ export function productionColumns(batch: ReleasedBatch) {
     const title = `${line.color}${privacy ? '（阳）' : ''}`;
     const column = columns.get(title) ?? { title, privacy, rows: new Map<string, Row>() };
     const mark = type === '直边加环' ? '直+环' : type === '直边' ? '直' : '';
-    const remainingNote = mark ? line.note.replace(/直边加环|直边|直\s*[+＋]\s*环|加环|打环|(?:^|\s)[直环](?=\s|$)/g, ' ').trim() : line.note;
+    const orderNote = batchOrderNote(line);
+    const remainingNote = mark ? orderNote.replace(/直边加环|直边|直\s*[+＋]\s*环|加环|打环|(?:^|\s)[直环](?=\s|$)/g, ' ').trim() : orderNote;
     const note = [mark, remainingNote].filter(Boolean).join(' ');
     const orderKey = JSON.stringify([line.seller, line.orderId]);
     const orderMarker = orderNumbers.has(orderKey) ? Array.from({ length: Math.floor(orderNumbers.get(orderKey)! / 26) + 1 }, () => String.fromCodePoint(0x24d0 + orderNumbers.get(orderKey)! % 26)).join('') : '';
@@ -47,7 +50,7 @@ export function productionColumns(batch: ReleasedBatch) {
 }
 
 /** Compact landscape columns; wrap text and use another page only when needed. */
-export function drawProductionSheet(doc: PDFDocument, font: PDFFont, batch: ReleasedBatch, numberFont: PDFFont = font) {
+export function drawProductionSheet(doc: PDFDocument, font: PDFFont, batch: ReleasedBatch, numberFont: PDFFont = font, date = localDate(new Date(batch.createdAt))) {
   const groups = productionColumns(batch);
   const regular = groups.filter(g => !g.title.endsWith('（阳）'));
   const privacy = groups.filter(g => g.title.endsWith('（阳）'));
@@ -106,7 +109,7 @@ export function drawProductionSheet(doc: PDFDocument, font: PDFFont, batch: Rele
           x += selectedFont.widthOfTextAtSize(char, fontSize);
         }
       };
-      page.drawText(new Date(batch.createdAt).toLocaleDateString(), { x: margin, y: height - 23, size: 10, font });
+      page.drawText(date.replaceAll('-', '/'), { x: margin, y: height - 23, size: 10, font });
       let x = margin;
       band.forEach((column, i) => {
         if (cursors[i] >= wrapped[i].length) { x += widths[i]; return; }

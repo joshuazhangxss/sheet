@@ -149,10 +149,11 @@ export async function parseLabelPdf(file: File): Promise<LabelParseResult> {
     useWorkerFetch: false,
   });
   const pdf = await loadingTask.promise;
+  const pageCount = pdf.numPages;
   const pages: LabelPage[] = [];
   const warnings: string[] = [];
 
-  for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+  for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
     try {
       const page = await pdf.getPage(pageNumber);
       const textContent = await page.getTextContent();
@@ -213,6 +214,7 @@ export async function parseLabelPdf(file: File): Promise<LabelParseResult> {
 
   return {
     sourceName: file.name,
+    pageCount,
     pages,
     warnings,
   };

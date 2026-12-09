@@ -1,6 +1,7 @@
 import { PDFDocument, rgb } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { labelStripText } from './labelStrip';
+import { isBatchRush } from './batchRush';
 import { batchProductType } from './batchProductType';
 import { drawProductionSheet } from './productionPdf';
 import type { PDFFont, PDFPage } from 'pdf-lib';
@@ -98,7 +99,7 @@ function wrap(text: string, font: PDFFont, size: number, width: number): string[
   if (current) result.push(current);
   return result;
 }
-export async function batchDocumentPdf(batch: ReleasedBatch, kind: 'list' | 'worksheet'): Promise<Uint8Array> {
+export async function batchDocumentPdf(batch: ReleasedBatch, kind: 'list' | 'worksheet', date?: string): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
   const response = await fetch(kind === 'worksheet' ? '/fonts/noto-sans-sc.ttf' : '/fonts/arial-unicode.ttf');
@@ -108,7 +109,7 @@ export async function batchDocumentPdf(batch: ReleasedBatch, kind: 'list' | 'wor
     const boldResponse = await fetch('/fonts/arial-bold.ttf');
     if (!boldResponse.ok) throw new Error('打印字体加载失败，请重试');
     const numberFont = await doc.embedFont(await boldResponse.arrayBuffer(), { subset: true });
-    drawProductionSheet(doc, font, batch, numberFont);
+    drawProductionSheet(doc, font, batch, numberFont, date);
     return doc.save();
   }
   let page: PDFPage;
@@ -136,7 +137,7 @@ export async function batchDocumentPdf(batch: ReleasedBatch, kind: 'list' | 'wor
       if (y < 150) addPage();
       const first = byId.get(shipment.allocations[0].lineId)!;
       write(`${String(index + 1).padStart(3, '0')}  ${displayMerchant(first)}`, 14);
-      shipment.allocations.forEach(a => { const line = byId.get(a.lineId)!; write(`${batchProductType(line)} · ${line.color} · ${line.size} · ×${a.qty}${line.note.includes('★') ? ' · 加急' : ''}`); });
+      shipment.allocations.forEach(a => { const line = byId.get(a.lineId)!; write(`${batchProductType(line)} · ${line.color} · ${line.size} · ×${a.qty}${isBatchRush(line) ? ' · 加急' : ''}`); });
       y -= 14;
     });
   }

@@ -12,20 +12,20 @@ test('daily worksheet history, repeat choices, differences and clear persistence
       { name: 'label.pdf', mimeType: 'application/pdf', buffer: label },
       { name: 'orders.csv', mimeType: 'text/csv', buffer: Buffer.from(`order-id,product-name,quantity,size,color,seller\nORDER-001,Fence,${qty},4 x 10,Green,Store A`) },
     ]);
-    await expect(page.getByRole('status')).toContainText('已处理 2 个文件');
+    await expect(page.locator('.bw-message')).toContainText('已处理 2 个文件');
     await page.getByRole('button', { name: '2 打印', exact: true }).click();
   }
   async function download(name: string) {
     const pending = page.waitForEvent('download');
     await page.getByRole('button', { name, exact: true }).click();
     await pending;
-    await expect(page.getByRole('status')).toContainText('PDF 已生成');
+    await expect(page.locator('.bw-message')).toContainText('PDF 已生成');
   }
   await upload(1);
   await page.getByRole('button', { name: '预览生产工作单', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('相同版式');
+  await expect(page.locator('.bw-message')).toContainText('预览已生成');
   await page.getByRole('button', { name: '每日记录', exact: true }).click();
-  await expect(page.getByText('还没有记录，打印生产工作单后会自动保存。')).toBeVisible();
+  await expect(page.getByText('当前浏览器和网址没有每日记录。生成生产工作单后会自动保存。')).toBeVisible();
   await download('3. 打印生产工作单');
   const history = page.getByRole('region', { name: '每日订单记录' });
   await expect(history.locator('details')).toHaveCount(1);
@@ -34,7 +34,7 @@ test('daily worksheet history, repeat choices, differences and clear persistence
   await page.getByRole('button', { name: '取消', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('button', { name: '3. 打印生产工作单', exact: true }).click();
-  await download('只打印，不保存');
+  await download('只补打，不保存');
   await expect(history.locator('details')).toHaveCount(1);
   await page.getByRole('button', { name: '清空并重新上传', exact: true }).click();
   await upload(2);
@@ -61,23 +61,39 @@ test('atomic daily versions and comparison ignores source ids', async ({ page })
   const result = await page.evaluate(async () => {
     // Vite serves the application modules in the isolated test browser.
     const path = '/src/lib/dailyRecords.ts';
-    const { saveDailyRecord, dailyRecords, recordChanges, localDate } = await import(/* @vite-ignore */ path);
+    const { saveDailyRecord, dailyRecords, dailyRecordsUpdated, recordChanges, localDate, markDailyRecordsSynced } = await import(/* @vite-ignore */ path);
     const workflowPath = '/src/lib/batchWorkflow.ts';
     const { emptyLine } = await import(/* @vite-ignore */ workflowPath);
     const line = { ...emptyLine(), id: 'a', orderId: 'ORDER-1', product: 'Fence', color: 'Green', size: '4 x 10', qty: 1 };
     const batch = { id: 'batch', createdAt: new Date().toISOString(), lines: [line], shipments: [{ label: { id: 'label' }, allocations: [{ lineId: 'a', qty: 1 }] }], downloads: [] };
-    const outcomes = await Promise.allSettled([saveDailyRecord(batch, '2026-10-22', null), saveDailyRecord(batch, '2026-10-22', null)]);
+    let updates = 0;
+    window.addEventListener(dailyRecordsUpdated, () => updates++);
+    const outcomes = await Promise.allSettled([saveDailyRecord(batch, '2026-10-22', null, { pendingSync: true }), saveDailyRecord(batch, '2026-10-22', null, { pendingSync: true })]);
     const next = structuredClone(batch); next.lines[0].id = 'new'; next.shipments[0].allocations[0].lineId = 'new';
     const same = recordChanges(batch, next);
     next.shipments[0].allocations[0].qty = 2;
     const changed = recordChanges(batch, next);
     const removed = recordChanges(batch, { ...batch, shipments: [] });
     const added = recordChanges({ ...batch, shipments: [] }, batch);
+    const pending = (await dailyRecords()).filter(record => record.pendingSync);
+    await markDailyRecordsSynced(pending.map(record => record.id));
     await saveDailyRecord(batch, '2026-10-23', null);
-    return { successes: outcomes.filter(o => o.status === 'fulfilled').length, records: (await dailyRecords()).length, same, changed, removed, added, date: localDate(new Date(2026, 9, 22, 23, 59)) };
+    const saved = await dailyRecords();
+    return {
+      successes: outcomes.filter(o => o.status === 'fulfilled').length,
+      records: saved.length,
+      pending: pending.length,
+      marked: saved.filter(record => record.pendingSync === false).length,
+      updates,
+      same, changed, removed, added,
+      date: localDate(new Date('2026-10-23T06:59:00Z')),
+    };
   });
   expect(result.successes).toBe(1);
   expect(result.records).toBe(2);
+  expect(result.pending).toBe(1);
+  expect(result.marked).toBe(1);
+  expect(result.updates).toBe(2);
   expect(result.same).toEqual([]);
   expect(result.changed[0].kind).toBe('修改');
   expect(result.removed[0].kind).toBe('删除');
@@ -112,7 +128,7 @@ test('yesterday duplicate warning cancels printing without saving today', async 
   expect(dialog.message()).toContain('昨天');
   await dialog.dismiss();
   await click;
-  await expect(page.getByRole('status')).toContainText('已取消打印');
+  await expect(page.locator('.bw-message')).toContainText('已取消打印');
   await page.getByRole('button', { name: '每日记录', exact: true }).click();
   await expect(page.getByRole('region', { name: '每日订单记录' }).locator('details')).toHaveCount(1);
   expect(downloads).toBe(0);

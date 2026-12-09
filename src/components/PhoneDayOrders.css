@@ -1,0 +1,36 @@
+.wp-day-date {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  font-weight: 650;
+}
+.wp-day-date select { width: 100%; min-width: 0; }
+.wp .wp-day-total { margin: 0 0 10px; color: var(--wp-muted); font-weight: 650; }
+.wp-day-orders h3 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.wp-day-order { overflow-wrap: anywhere; }
+.wp-day-order h3 { font-family: ui-monospace, monospace; }
+.wp-day-order ul { margin: 10px 0 0; padding: 0; list-style: none; }
+.wp-day-order li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 10px;
+  align-items: baseline;
+  padding: 9px 0;
+  border-top: 1px solid var(--wp-line);
+}
+.wp-day-order li:last-child { padding-bottom: 0; }
+.wp-day-product { color: var(--wp-muted); font-size: 14px; }
+.wp-day-product strong { color: var(--wp-ink); font-size: 16px; }
+.wp-day-quantity { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wp-day-rush {
+  justify-self: start;
+  border-radius: 6px;
+  padding: 2px 7px;
+  background: #fff1df;
+  color: #7d3715;
+  font-size: 13px;
+  font-weight: 700;
+}
+.wp .wp-day-note { grid-column: 1 / -1; margin: 0; }

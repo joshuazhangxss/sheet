@@ -119,3 +119,4 @@
 .bw .bw-print-center td:nth-child(4) > div { white-space: nowrap; }
 .bw .bw-print-center input[type=checkbox] { width: 22px; height: 22px; }
 .bw .bw-order-details small, .bw .bw-print-center .bw-muted { font-size: 14px; }
+.bw-rush { color: #8b3525; }

@@ -6,6 +6,7 @@ import type {
   LabelMatchStatus,
   LabelOrderReview,
   LabelPage,
+  LabelParseResult,
   MasterRow,
   OrderRow,
 } from '../types';
@@ -164,7 +165,7 @@ function collectOrderListPages(pages: LabelPage[]): LabelPage[] {
   let previousWasOrderList = false;
 
   orderedPages.forEach((page) => {
-    if (isOrderListHeaderPage(page)) {
+    if (isOrderListHeaderPage(page) || ERROR_ORDER_LIST_PAGE_PATTERN.test(page.text)) {
       orderListPages.push(page);
       previousWasOrderList = true;
       return;
@@ -235,7 +236,7 @@ function collectOrderListPageOrderIds(pages: LabelPage[]): string[] {
   return orderedIds;
 }
 
-function getSequenceLabelPages(sourcePages: LabelPage[]): LabelPage[] {
+function readSequenceLabelPages(sourcePages: LabelPage[]) {
   const orderListPages = collectOrderListPages(sourcePages);
   const orderListPageIds = new Set(orderListPages.map((page) => page.id));
   const orderedLabelPages = sourcePages
@@ -243,6 +244,25 @@ function getSequenceLabelPages(sourcePages: LabelPage[]): LabelPage[] {
     .slice()
     .sort((left, right) => left.pageNumber - right.pageNumber);
   const fallbackOrderIds = collectOrderListPageOrderIds(orderListPages);
+  return { orderedLabelPages, fallbackOrderIds };
+}
+
+// A short or image-only page is safe to skip OCR only when the success list
+// accounts for every page before any trailing blank-page heuristic.
+export function getLabelImportSequence(parsed: LabelParseResult) {
+  const { orderedLabelPages, fallbackOrderIds } = readSequenceLabelPages(parsed.pages);
+  const complete = parsed.pages.length === parsed.pageCount
+    && fallbackOrderIds.length > 0
+    && orderedLabelPages.length === fallbackOrderIds.length
+    && orderedLabelPages.every((page, index) => {
+      const visibleIds = extractAmazonOrderIds(page.text.normalize('NFKC').replace(/\s*[-‐‑‒–—−]\s*/g, '-'));
+      return visibleIds.every(id => id === fallbackOrderIds[index]);
+    });
+  return { orderedLabelPages, fallbackOrderIds, complete };
+}
+
+function getSequenceLabelPages(sourcePages: LabelPage[]): LabelPage[] {
+  const { orderedLabelPages, fallbackOrderIds } = readSequenceLabelPages(sourcePages);
   const extraPageCount = orderedLabelPages.length - fallbackOrderIds.length;
 
   if (fallbackOrderIds.length === 0 || extraPageCount <= 0) {

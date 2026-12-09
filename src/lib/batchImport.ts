@@ -1,4 +1,5 @@
 import Papa from 'papaparse';
+import { batchOrderNote } from './batchRush';
 import { extractColor, extractSize } from './orderProcessing';
 import { emptyLine, normalize, orderKey } from './batchWorkflow';
 import type { OrderLine, PendingTable } from './batchWorkflow';
@@ -83,7 +84,8 @@ export function tableToLines(table: PendingTable): OrderLine[] {
     if (homa && line.size) line.size = extractSize(line.size, '') || line.size;
     const statusNeedsReview = /pending|cancel|shipped|取消|待处理|已发货/i.test(line.status) && !/unshipped/i.test(line.status);
     line.reviewed = !statusNeedsReview && !/amazon|afn/i.test(line.fulfillment) && !/cancel|取消/i.test(line.itemStatus);
-    if (/expedited|priority|rush|加急/i.test(line.shippingService)) line.note = `★ 加急 ${line.note}`.trim();
+    // Preserve an explicit note while distinguishing it from old generated leading markers.
+    line.note = line.note.replace(/^★ 加急(?=\s|$)\s*/, '★ ').trim();
     return line;
   });
 }
@@ -95,7 +97,9 @@ export function screenshotPrefill(text: string): Partial<OrderLine> {
   const quantity = text.match(/(?:quantity|qty|数量)\s*[:：]?\s*(\d+)\b/i)?.[1];
   const recipient = text.match(/(?:recipient|customer name|ship to|收件人)\s*[:：]\s*([^\n]+)/i)?.[1]?.trim() ?? '';
   const product = text.match(/(?:product|item name|产品)\s*[:：]\s*([^\n]+)/i)?.[1]?.trim() ?? '';
-  return { orderId, tracking, recipient, product, qty: quantity ? Number(quantity) : 0,
+  const shippingService = text.match(/^[ \t]*(?:ship(?:ping)?[- ]service(?:[- ]level)?|物流服务)[ \t]*[:：][ \t]*([^\r\n]+)/im)?.[1]?.trim()
+    ?? text.match(/^[ \t]*(?:Standard|Expedited)(?:[ \t]+Shipping)?[ \t]*$/im)?.[0]?.trim() ?? '';
+  return { orderId, tracking, recipient, product, shippingService, qty: quantity ? Number(quantity) : 0,
     size: extractSize(text, ''), color: extractColor(text, ''), source: '截图录入', reviewed: false };
 }
 
@@ -119,7 +123,11 @@ export function quickOrderPrefill(text: string): Partial<OrderLine> {
   const explicitSize = value('size|尺寸');
   const explicitColor = value('color|colour|颜色');
   const product = value('product|item name|产品|title|product name|description|商品|商品名称|产品名称|标题') || base.product;
-  const inferredTitle = text.split(/\n/).map(s => s.replace(/^.*?\b\d{3}-\d{7}-\d{7}\b\s*/, '').replace(/\s+(?:Standard|Expedited)\b.*$/i, '').trim()).find(s => s.length > 12 && !/^(?:order|tracking|quantity|qty|size|color|seller|store|sku|recipient|ship to|订单|数量|尺寸|颜色|追踪|运单|收件人)\b/i.test(s) && !/\d{3}-\d{7}-\d{7}/.test(s) && /shade|sail|fence|screen|canopy|遮阳|围栏|阳台|四角|三角/i.test(s));
+  const inferredTitle = text.split('\n')
+    .map(line => line.replace(/^.*?\b\d{3}-\d{7}-\d{7}\b\s*/, '').replace(/\s+(?:Standard|Expedited)\b.*$/i, '').trim())
+    .find(line => !/^(?:order|tracking|quantity|qty|size|color|seller|store|sku|recipient|ship to|订单|数量|尺寸|颜色|追踪|运单|收件人)\b/i.test(line)
+      && !/\d{3}-\d{7}-\d{7}/.test(line)
+      && /shade|sail|fence|screen|canopy|遮阳|围栏|阳台|四角|三角/i.test(line));
   const dimensionText = text.replace(/\b\d{1,2}\/\d{1,2}\/\d{4}\b/g, '').replace(/(\d)°(?=\s*[xX×])/g, "$1'");
   return { ...base, seller, sku, product: [product || inferredTitle || '', explicitType].filter(Boolean).join(' · '), orderId: ids[0] || labeledIds[0] || base.orderId, qty,
     size: explicitSize || extractSize(dimensionText, sku), color: (explicitColor && (extractColor(explicitColor, '') || explicitColor)) || text.match(/棕色|米色|灰色|蓝色|黄色|绿色|黑色|白色|红色|橙色|紫色/)?.[0] || extractColor(text, sku),
@@ -146,7 +154,7 @@ export function pastedOrderLines(input: string): Partial<OrderLine>[] {
 export function mergeImportedLines(existing: OrderLine[], incoming: OrderLine[]) {
   const signature = (line: OrderLine) => JSON.stringify([
     orderKey(line), line.importItemId || '', line.product.trim(), line.sku.trim(), line.size.trim(), line.color.trim(), line.qty,
-    line.note.trim(), line.tracking.trim(), line.recipient.trim(), line.address.trim(), line.postal.trim(),
+    batchOrderNote(line), line.tracking.trim(), line.recipient.trim(), line.address.trim(), line.postal.trim(),
     line.fulfillment.trim(), line.shippingService.trim(), /cancel|取消/i.test(`${line.status} ${line.itemStatus}`),
   ]);
   const counts = new Map<string, number>();

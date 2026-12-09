@@ -800,18 +800,16 @@ export function isPrivacyFenceType(productType: string): boolean {
   return productType.includes('隐私围栏') || productType.toLowerCase().includes('privacy');
 }
 
-export function isRushOrder(productName: string, shipServiceLevel: string): boolean {
-  if (/expedited/i.test(shipServiceLevel)) {
-    return true;
-  }
+export function isRushOrder(productName: string, shipServiceLevel: string, seller = ''): boolean {
+  const service = shipServiceLevel.normalize('NFKC').trim().toLowerCase();
+  if (/^expedited(?:\s+shipping)?$/.test(service)) return true;
+  if (!/^standard(?:\s+shipping)?$/.test(service)) return false;
 
-  const companyName = extractCompanyName(productName);
-
-  if (/^eden'?s decor$/i.test(companyName) && /standard/i.test(shipServiceLevel)) {
-    return true;
-  }
-
-  return false;
+  const merchant = seller.trim();
+  const name = merchant && !/^amazon(?:[.\s]|$)/i.test(merchant) ? merchant : productName;
+  const normalized = name.normalize('NFKD').replace(/\p{M}/gu, '').trim();
+  const edenBrand = /^eden(?:['’]?s)?\s+decor\b/i;
+  return edenBrand.test(normalized);
 }
 
 export function buildNote(productName: string, shipServiceLevel: string): string {

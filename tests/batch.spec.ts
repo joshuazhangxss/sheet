@@ -47,12 +47,12 @@ test('mixed intake, duplicate detection, release, ordered printing, refresh, and
     if (name !== '打印全部标签 PDF') {
       const preview = await page.context().newPage();
       await preview.goto('/');
-      const bytes = [...await readFile(path!)];
+      const bytes = (await readFile(path!)).toString('base64');
       await preview.evaluate(async data => {
         const modulePath = '/node_modules/pdfjs-dist/legacy/build/pdf.mjs';
         const pdfjs = await import(/* @vite-ignore */ modulePath);
-        pdfjs.GlobalWorkerOptions.workerSrc = '/node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs';
-        const pdf = await pdfjs.getDocument({ data: new Uint8Array(data) }).promise;
+        pdfjs.GlobalWorkerOptions.workerSrc = `/pdfjs/worker-${pdfjs.version}.mjs`;
+        const pdf = await pdfjs.getDocument({ data: Uint8Array.fromBase64(data) }).promise;
         const page = await pdf.getPage(1);
         const viewport = page.getViewport({ scale: 1.5 });
         const canvas = document.createElement('canvas');
@@ -217,4 +217,34 @@ test('manual information first automatically matches a later label upload', asyn
   await expect(rows.first()).toContainText('棕色');
   await expect(rows.first()).toContainText('×2');
   await expect(rows.first()).toContainText('直边');
+});
+
+test('rush shipping is identified after upload and shown on the print review', async ({ page }) => {
+  await page.goto('/');
+  const ids = ['RUSH-001', 'RUSH-002', 'RUSH-003', 'RUSH-004'];
+  const orders = [
+    'order-id,product-name,quantity,size,color,seller,ship-service-level',
+    'RUSH-001,Flat shade,1,7 x 7,Black,Eden’s Decor,Standard',
+    'RUSH-002,Flat shade,1,7 x 8,Black,Other Store,Standard',
+    'RUSH-003,Flat shade,1,7 x 9,Black,Other Store,Expedited',
+    'RUSH-004,Flat shade,1,7 x 10,Black,Other Store,Priority',
+  ].join('\n');
+  await page.locator('.bw input[type=file]').setInputFiles([
+    { name: 'labels.pdf', mimeType: 'application/pdf', buffer: await labelPdf(ids) },
+    { name: 'orders.csv', mimeType: 'text/csv', buffer: Buffer.from(orders) },
+  ]);
+  await expect(page.getByRole('status')).toContainText('已处理 2 个文件');
+  await expect(page.locator('.bw-metrics > div').filter({ hasText: '导入加急订单' }).locator('strong')).toHaveText('2');
+  const verify = async () => {
+    for (const [index, id] of ids.entries()) {
+      const row = page.getByRole('row').filter({ hasText: id });
+      if (index === 0 || index === 2) await expect(row).toContainText('加急');
+      else await expect(row).not.toContainText('加急');
+    }
+  };
+  await page.getByRole('button', { name: '查看 / 修改订单' }).click();
+  await verify();
+  await page.getByRole('button', { name: '2 打印' }).click();
+  await expect(page.getByRole('heading', { name: '打印中心' })).toBeVisible();
+  await verify();
 });

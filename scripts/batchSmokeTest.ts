@@ -6,6 +6,10 @@ import { batchProblems, canConfirmSequence, confirmSequenceFile, scopeToLabelOrd
 import type { BatchLabel, OrderLine } from '../src/lib/batchWorkflow';
 import { detectMapping, readTables, screenshotPrefill, tableToLines } from '../src/lib/batchImport';
 import { batchDocumentPdf, orderedLabelsPdf } from '../src/lib/batchPdf';
+import { getLabelImportSequence } from '../src/lib/labelMatching';
+import { archiveDailyRecords, archiveWorksheetForSync, mergeHistoricalOrder } from '../src/lib/historyArchive';
+import { projectPrintedOrders } from '../src/lib/printedOrders';
+import { duplicatePrintOrders, yesterdayDuplicates, type DailyRecord } from '../src/lib/dailyRecords';
 
 const line = (id: string, extra: Partial<OrderLine> = {}): OrderLine => ({ ...emptyLine(), id, orderId: id, seller: 'Store A', product: 'Fence', color: '黑色', size: '6 x 20', qty: 2, ...extra });
 const label = (id: string, text: string, page = 1): BatchLabel => ({ id, text, normalizedText: text, sourceName: 'anything.pdf', assetId: 'pdf', pageNumber: page, width: 288, height: 432, excluded: false });
@@ -35,6 +39,87 @@ assert.throws(() => releaseBatch({ ...draft, history: [released] }), /历史批�
 const revision = reviseBatch({ ...draft, history: [released] }, released);
 assert.deepEqual(batchProblems(revision, suggestShipments(revision.lines, revision.labels, revision.assignments)), []);
 assert.equal(releaseBatch(revision).revises, released.id);
+const printedNumber = '112-1234567-1234567';
+const secondNumber = '113-1234567-1234567';
+const completeImportPages = [
+  label('scan-1', '', 1),
+  label('scan-2', '', 2),
+  label('summary', `List of orders with successful label purchase ${printedNumber} ${secondNumber}`, 3),
+  label('failed', 'List of orders with errors in label purchase 111-1234567-1234567', 4),
+];
+const importSummary = (pages = completeImportPages, pageCount = pages.length) =>
+  getLabelImportSequence({ sourceName: 'anything.pdf', pages, pageCount, warnings: [] });
+assert.equal(importSummary().complete, true, 'an intact success list accounts for every image-only label');
+assert.deepEqual(importSummary().fallbackOrderIds, [printedNumber, secondNumber]);
+assert.equal(importSummary(completeImportPages, 5).complete, false, 'a page parse failure prevents assumptions about label sequence');
+const incompletePages = completeImportPages.map(page => page.id === 'summary'
+  ? { ...page, text: `List of orders with successful label purchase ${printedNumber}` } : page);
+assert.equal(importSummary(incompletePages).complete, false, 'an incomplete summary must not count an ambiguous final label as blank');
+assert.equal(importSummary(incompletePages).orderedLabelPages.length, 2, 'keep every unresolved scanned label for OCR or review');
+assert.equal(importSummary(completeImportPages.map(page => page.id === 'scan-1'
+  ? { ...page, text: `Order ${secondNumber.replaceAll('-', ' – ')}` } : page)).complete, false, 'a visible order number conflict overrides summary position');
+const correctedWorksheet = {
+  ...released,
+  lines: [{ ...released.lines[0], orderId: printedNumber, seller: 'Updated Store', note: '★ 加急' }],
+};
+const [correctedOrder] = archiveDailyRecords([{
+  id: 'saved-print', date: '2026-11-21', version: 1, savedAt: '2026-11-21T18:00:00.000Z',
+  source: 'worksheet', printedBy: 'Printer', batch: correctedWorksheet,
+}]);
+assert.equal(correctedOrder.lines[0].required, 2, 'split packages keep their exact combined quantity');
+assert.equal(correctedOrder.lines[0].note, '★ 加急');
+const prior = { ...correctedOrder, order: printedNumber.replaceAll('-', '–'), seller: '', date: '2026-11-18',
+  source: undefined, updatedAt: '2026-11-23T18:00:00.000Z', lines: [{ ...correctedOrder.lines[0], required: 12 }] };
+const legacy = { date: '2026-11-19', printedDate: '2026-11-19', created: '2026-11-19T18:00:00Z', sourceId: 'legacy',
+  lines: [{ ...prior.lines[0], required: 4, order: printedNumber, seller: 'Previous Store' }] };
+assert.equal(projectPrintedOrders([legacy], [prior])[0].lines[0].required, 4, 'legacy work sheet beats a plain backup');
+const [corrected] = projectPrintedOrders([legacy], [correctedOrder, prior]);
+assert.equal(corrected.date, prior.date, 'preserve the earliest printed record across corrected records');
+assert.equal(corrected.lines[0].required, 2, 'current work sheet supersedes stock-era records and stale backups');
+assert.equal(corrected.seller, 'Updated Store');
+assert.equal(corrected.printedBy, 'Printer');
+assert.equal(mergeHistoricalOrder(correctedOrder, { ...correctedOrder }), correctedOrder, 'sync retries keep the stored object');
+const initialWorksheet: DailyRecord = {
+  id: 'old-version',
+  date: correctedOrder.date,
+  version: 1,
+  savedAt: correctedOrder.updatedAt,
+  source: 'worksheet',
+  batch: correctedWorksheet,
+};
+const [oldItem] = correctedWorksheet.lines;
+const newItem = line('A-NEW-ORDER');
+const revisedWorksheet: DailyRecord = {
+  ...initialWorksheet,
+  id: 'new-version',
+  version: 2,
+  savedAt: '2026-11-21T20:00:00.000Z',
+  pendingSync: true,
+  batch: {
+    ...correctedWorksheet,
+    lines: [{ ...oldItem, id: 'new-line-id' }, newItem],
+    shipments: [
+      { ...correctedWorksheet.shipments[0], allocations: [{ lineId: 'new-line-id', qty: 2 }] },
+      { ...correctedWorksheet.shipments[1], allocations: [{ lineId: newItem.id, qty: newItem.qty }] },
+    ],
+  },
+};
+const uploaded = archiveDailyRecords([revisedWorksheet, initialWorksheet], { pendingOnly: true });
+const repeated = uploaded.find(order => order.order === printedNumber)!;
+assert.equal(repeated.updatedAt, initialWorksheet.savedAt, 'an unchanged item in a new production print retains its content version');
+assert.equal(uploaded.find(order => order.order === newItem.orderId)?.updatedAt, revisedWorksheet.savedAt);
+const remoteCorrection = { ...correctedOrder, updatedAt: '2026-11-21T19:00:00.000Z', lines: [{ ...correctedOrder.lines[0], required: 3 }] };
+assert.equal(mergeHistoricalOrder(remoteCorrection, repeated), remoteCorrection, 'retrying a duplicate print must preserve a newer correction');
+const pendingWorksheet = archiveWorksheetForSync(revisedWorksheet, [initialWorksheet]);
+assert.deepEqual(pendingWorksheet.orders.map(order => order.order), [newItem.orderId], 'stock work includes only the new order even if earlier local history has not been uploaded');
+assert.deepEqual(pendingWorksheet.historyOnly, [repeated], 'revisions still sync order history with their real content version');
+assert.deepEqual(duplicatePrintOrders(correctedWorksheet, [printedNumber.replaceAll('-', '–')]),
+  [printedNumber], 'cloud worksheet warnings match normalized order numbers');
+assert.deepEqual(duplicatePrintOrders(correctedWorksheet, [newItem.orderId]), [],
+  'the current batch must have an order in the last cloud worksheet to trigger a warning');
+const priorLabels = { ...revisedWorksheet.batch, downloads: [{ at: '2026-11-21T19:00:00.000Z', kind: '补打 2' }] };
+assert.deepEqual(yesterdayDuplicates(revisedWorksheet.batch, [], new Date('2026-11-22T21:00:00Z'), [priorLabels]),
+  [newItem.orderId], 'label-only reprints warn only for the pages downloaded yesterday');
 assert.throws(() => releaseBatch({ ...draft, lines: [line('ORDER-A123', { qty: 0 })] }), /正整数/);
 assert.throws(() => releaseBatch({ ...draft, assignments: {}, labels: [] }), /运输标签/);
 assert.equal(releaseBatch({ ...draft, lines: [a, b] }).lines.length, 1, 'unlabeled orders must not enter production');
@@ -158,3 +243,26 @@ assert.deepEqual(tableToLines(canceledTable).map(l => l.excluded), [true, false,
 
 assert.equal(labelStripText(line('quantity-strip', { product: 'Shade sail', color: '黄色', size: '7 X 7' }), 2), 'Yellow 7x7 =2');
 assert.equal(labelStripText(line('quantity-strip', { product: 'Straight edge with grommets', color: '黄色', size: '7 X 7' }), 3), 'Yellow 7x7 z+k =3');
+
+const rushCsv = new File([
+  'order-id,product-name,quantity,size,color,seller,ship-service-level\n',
+  'RUSH-001,Flat shade,1,7 x 7,Black,Eden’s Decor,Standard\n',
+  'RUSH-002,Flat shade,1,7 x 8,Black,Other Store,Standard\n',
+  'RUSH-003,Flat shade,1,7 x 9,Black,Other Store,Expedited\n',
+  'RUSH-004,Flat shade,1,7 x 10,Black,Other Store,Priority\n',
+  "RUSH-005,Eden's Decor Straight Shade,1,7 x 11,Black,Amazon.com,Standard\n",
+  "RUSH-006,Eden's Decor Straight Shade,1,7 x 12,Black,Other Store,Standard\n",
+  'RUSH-007,Flat shade,1,7 x 13,Black,Eden’s Decor,Expedited\n',
+  'RUSH-008,Flat shade,1,7 x 14,Black,Eden’s Decor,Economy\n',
+], 'no-brand-in-filename.csv');
+const rushLines = tableToLines((await readTables(rushCsv, 'rush-test'))[0]);
+const expectedRush = [true, false, true, false, true, false, true, false];
+const { isBatchRush, batchOrderNote } = await import('../src/lib/batchRush');
+assert.deepEqual(rushLines.map(isBatchRush), expectedRush);
+assert.deepEqual(rushLines.map(line => labelStripText(line, 1).endsWith('★')), expectedRush);
+const rushReleased = releaseBatch({ ...emptyBatch(), lines: rushLines, labels: rushLines.map((line, i) => label(`rush-label-${i}`, line.orderId, i + 1)) });
+const rushRows = productionColumns(rushReleased).flatMap(column => column.rows);
+assert.equal(rushRows.filter(row => row.note.includes('★')).length, expectedRush.filter(Boolean).length);
+assert.equal(batchOrderNote({ ...rushLines[3], note: '★ 加急 Check carton' }), 'Check carton', 'retired automatic Priority marker');
+assert.equal(isBatchRush({ ...rushLines[3], note: 'Check carton ★' }), true, 'explicit rush note remains');
+assert.equal(mergeImportedLines([{ ...rushLines[2], note: '★ 加急' }], [rushLines[2]]).skipped, 1, 'old and new overlapping imports dedupe');

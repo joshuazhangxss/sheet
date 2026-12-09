@@ -1,3 +1,4 @@
+import { isBatchRush } from './batchRush';
 import { batchProductType } from './batchProductType';
 import { extractColor, isPrivacyFenceType } from './orderProcessing';
 import type { OrderLine } from './batchWorkflow';
@@ -12,6 +13,6 @@ export function labelStripText(line: OrderLine, qty: number): string {
     : line.size.replace(/\s*(?:feet|foot|ft|英尺|['’′])\s*/gi, '').replace(/\s*[xX×]\s*/g, 'x');
   const ring = /\bgrommets?\b|加环|打环|直\s*[+＋]\s*环|(?:^|\s)环(?:\s|$)/i.test(`${line.product} ${line.sku} ${line.note}`);
   const mark = type === '直边加环' ? 'z+k' : type === '直边' ? 'z' : isPrivacyFenceType(type) ? 'bal' : ring ? 'k' : '';
-  const rush = /★|加急|\brush\b|\bexpedited\b|\bpriority\b/i.test(`${line.note} ${line.shippingService}`);
+  const rush = isBatchRush(line);
   return `${color} ${size}${mark ? ` ${mark}` : ''}${qty > 1 ? ` =${qty}` : ''}${rush ? ' ★' : ''}`;
 }

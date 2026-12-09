@@ -1,0 +1,45 @@
+.operator-dialog {
+  width: min(440px, calc(100% - 32px));
+  max-width: none;
+  max-height: calc(100% - 32px);
+  padding: 22px;
+  box-sizing: border-box;
+  border: 1px solid #d6e1db;
+  border-radius: 16px;
+  color: #162f26;
+  background: #fff;
+  box-shadow: 0 24px 60px #17251e33;
+}
+
+.operator-dialog::backdrop { background: #18262070; }
+.operator-dialog h2 { margin: 0 0 6px; font-size: 1.25rem; }
+.operator-dialog p { margin: 0 0 16px; color: #405a50; font-size: 0.875rem; }
+.operator-dialog label { display: block; margin-bottom: 6px; font-weight: 600; }
+.operator-dialog input {
+  width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 9px 10px;
+  border: 1px solid #a7bbb0;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 16px;
+}
+.operator-dialog .operator-error { margin: 8px 0 0; color: #942d27; }
+.operator-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.operator-actions button, .operator-badge {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid #a7bbb0;
+  border-radius: 8px;
+  color: #203d30;
+  background: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+.operator-actions .operator-save { border-color: #236147; background: #236147; color: #fff; }
+.operator-badge { overflow-wrap: anywhere; }
+.operator-dialog :is(button, input):focus-visible, .operator-badge:focus-visible {
+  outline: 2px solid #236147;
+  outline-offset: 2px;
+}
